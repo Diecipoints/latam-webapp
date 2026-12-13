@@ -1,7 +1,8 @@
 export type ObjectiveStatus = 'DRAFT' | 'ASSIGNED' | 'SIGNED' | 'CLOSED'
-export type CurrencyCode = 'EUR' | 'COP' | 'MXN' | 'ARS' | 'CLP' | 'DOP' | 'UNIDADES' | 'USD'
+export type CurrencyCode = 'EUR' | 'COP' | 'MXN' | 'ARS' | 'CLP' | 'DOP' | 'UNIDADES' | 'USD' | 'PERCENT'
 export type ThresholdType = 'si_alcanza' | 'adicionalmente' | 'adicionalmente_mayor'
 export type ObjectivePlanScope = 'individual' | 'filiale'
+export type ObjectiveThresholdCategory = 'QLIK' | 'COINS'
 
 export interface Database {
   public: {
@@ -145,6 +146,7 @@ export interface Database {
           ObjectiveThresholdBonusValue: number
           ObjectiveThresholdBonusCurrency: CurrencyCode
           ObjectiveThresholdType: ThresholdType
+          ObjectiveThresholdCategory: ObjectiveThresholdCategory
         }
         Insert: {
           ObjectiveThresholdId?: number
@@ -154,6 +156,7 @@ export interface Database {
           ObjectiveThresholdBonusValue: number
           ObjectiveThresholdBonusCurrency: CurrencyCode
           ObjectiveThresholdType: ThresholdType
+          ObjectiveThresholdCategory?: ObjectiveThresholdCategory
         }
         Update: {
           ObjectiveThresholdId?: number
@@ -163,6 +166,7 @@ export interface Database {
           ObjectiveThresholdBonusValue?: number
           ObjectiveThresholdBonusCurrency?: CurrencyCode
           ObjectiveThresholdType?: ThresholdType
+          ObjectiveThresholdCategory?: ObjectiveThresholdCategory
         }
         Relationships: [
           { foreignKeyName: 'ObjectiveThreshold_ObjectivePlanId_fkey'; columns: ['ObjectivePlanId']; referencedRelation: 'ObjectivePlan'; referencedColumns: ['ObjectivePlanId'] }

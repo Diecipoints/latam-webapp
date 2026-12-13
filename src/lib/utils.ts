@@ -8,5 +8,6 @@ export function cn(...inputs: ClassValue[]) {
 
 export function formatThresholdValue(value: number, currency: CurrencyCode) {
   if (currency === 'UNIDADES') return Math.trunc(value).toLocaleString()
+  if (currency === 'PERCENT') return `${value.toLocaleString()}%`
   return `${value.toLocaleString()} ${currency}`
 }

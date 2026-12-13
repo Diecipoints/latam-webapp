@@ -48,14 +48,29 @@ export const RevenueCurrencyEnum = CurrencyEnum
 export const BonusCurrencyEnum = z.enum(['EUR', 'COP', 'MXN', 'ARS', 'CLP', 'DOP', 'USD'])
 export const ThresholdTypeEnum = z.enum(['si_alcanza', 'adicionalmente', 'adicionalmente_mayor'])
 export const ObjectivePlanScopeEnum = z.enum(['individual', 'filiale'])
+export const ObjectiveThresholdCategoryEnum = z.enum(['QLIK', 'COINS'])
 
-export const ObjectiveThresholdSchema = z.object({
-  ObjectiveThresholdRevenueValue: z.number({ message: 'Fatturato soglia obbligatorio' }).positive('Deve essere maggiore di zero'),
-  ObjectiveThresholdRevenueCurrency: RevenueCurrencyEnum,
+const ThresholdBonusFields = {
   ObjectiveThresholdBonusValue: z.number({ message: 'Premio obbligatorio' }).positive('Deve essere maggiore di zero'),
   ObjectiveThresholdBonusCurrency: BonusCurrencyEnum,
   ObjectiveThresholdType: ThresholdTypeEnum,
+}
+
+export const QlikThresholdSchema = z.object({
+  ObjectiveThresholdCategory: z.literal('QLIK'),
+  ObjectiveThresholdRevenueValue: z.number({ message: 'Fatturato soglia obbligatorio' }).positive('Deve essere maggiore di zero'),
+  ObjectiveThresholdRevenueCurrency: RevenueCurrencyEnum,
+  ...ThresholdBonusFields,
 })
+
+export const CoinsThresholdSchema = z.object({
+  ObjectiveThresholdCategory: z.literal('COINS'),
+  ObjectiveThresholdRevenueValue: z.number({ message: 'Traguardo obbligatorio' }).min(0, 'Minimo 0%').max(100, 'Massimo 100%'),
+  ObjectiveThresholdRevenueCurrency: z.literal('PERCENT'),
+  ...ThresholdBonusFields,
+})
+
+export const ObjectiveThresholdSchema = z.discriminatedUnion('ObjectiveThresholdCategory', [QlikThresholdSchema, CoinsThresholdSchema])
 
 export const ObjectivePlanSchema = z.object({
   PeriodId: z.number({ message: 'Periodo obbligatorio' }).int().positive(),
@@ -66,7 +81,8 @@ export const ObjectivePlanSchema = z.object({
   ObjectivePlanMetricDescription: z.string().trim().min(1, 'Descrizione metrica obbligatoria'),
   ObjectiveStatus: ObjectiveStatusEnum,
   ObjectivePlanScope: ObjectivePlanScopeEnum,
-  Thresholds: z.array(ObjectiveThresholdSchema).min(1, 'Aggiungi almeno una soglia'),
+  ThresholdsQlik: z.array(QlikThresholdSchema).min(1, 'Aggiungi almeno una soglia'),
+  ThresholdsCoins: z.array(CoinsThresholdSchema),
 })
 
 export const ResultSchema = z.object({

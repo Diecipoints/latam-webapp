@@ -265,6 +265,7 @@ export function ObiettivoDetailPage() {
             <table className="w-full text-sm">
               <thead className="bg-gray-50 text-xs font-semibold text-gray-500 uppercase tracking-wide">
                 <tr>
+                  <th className="text-left px-4 py-2.5">Categoria</th>
                   <th className="text-left px-4 py-2.5">Tipo</th>
                   <th className="text-right px-4 py-2.5">Fatturato soglia</th>
                   <th className="text-right px-4 py-2.5">Premio</th>
@@ -273,6 +274,11 @@ export function ObiettivoDetailPage() {
               <tbody>
                 {objective.ObjectiveThreshold.map((t) => (
                   <tr key={t.ObjectiveThresholdId} className="border-t border-gray-100">
+                    <td className="px-4 py-2.5">
+                      <Badge className={t.ObjectiveThresholdCategory === 'COINS' ? 'bg-purple-100 text-purple-700 border-purple-200' : 'bg-sky-100 text-sky-700 border-sky-200'}>
+                        {t.ObjectiveThresholdCategory === 'COINS' ? 'Coins' : 'Qlik'}
+                      </Badge>
+                    </td>
                     <td className="px-4 py-2.5">{THRESHOLD_TYPE_LABELS[t.ObjectiveThresholdType]}</td>
                     <td className="px-4 py-2.5 text-right">{formatThresholdValue(t.ObjectiveThresholdRevenueValue, t.ObjectiveThresholdRevenueCurrency)}</td>
                     <td className="px-4 py-2.5 text-right">{formatThresholdValue(t.ObjectiveThresholdBonusValue, t.ObjectiveThresholdBonusCurrency)}</td>

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, Controller, useFieldArray, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
 import { Plus, Trash2 } from 'lucide-react'
 
-import { objectivePlanApi } from '@/lib/api'
+import { objectivePlanApi, collaboratorApi } from '@/lib/api'
 import { ObjectivePlanSchema, type ObjectivePlanFormValues } from '@/lib/schemas'
 import type { Database, ObjectiveStatus, ObjectivePlanScope, CurrencyCode } from '@/lib/database.types'
 
@@ -51,7 +51,8 @@ export function StatusPill({ status }: { status: ObjectiveStatus }) {
   )
 }
 
-const emptyThreshold = {
+const emptyQlikThreshold = {
+  ObjectiveThresholdCategory: 'QLIK' as const,
   ObjectiveThresholdRevenueValue: 0,
   ObjectiveThresholdRevenueCurrency: 'EUR' as const,
   ObjectiveThresholdBonusValue: 0,
@@ -59,7 +60,24 @@ const emptyThreshold = {
   ObjectiveThresholdType: 'si_alcanza' as const,
 }
 
-const DEFAULT_THRESHOLD_ROWS = 4
+const emptyCoinsThreshold = {
+  ObjectiveThresholdCategory: 'COINS' as const,
+  ObjectiveThresholdRevenueValue: 0,
+  ObjectiveThresholdRevenueCurrency: 'PERCENT' as const,
+  ObjectiveThresholdBonusValue: 0,
+  ObjectiveThresholdBonusCurrency: 'EUR' as const,
+  ObjectiveThresholdType: 'si_alcanza' as const,
+}
+
+const DEFAULT_QLIK_ROWS = 3
+const MAX_THRESHOLD_ROWS = 3
+
+function monthsForPeriod(description: string | undefined): number | null {
+  const d = description?.trim().toUpperCase() ?? ''
+  if (d.startsWith('Q')) return 4
+  if (d.startsWith('H')) return 6
+  return null
+}
 
 export interface ObjectivePlanDialogProps {
   open: boolean; item: ObjectivePlan | null; periods: Period[]; countries: Country[]
@@ -70,6 +88,7 @@ export interface ObjectivePlanDialogProps {
 
 export function ObjectivePlanDialog({ open, item, periods, countries, onClose, onSuccess, scope = 'individual', lockedCountryId, duplicateFrom }: ObjectivePlanDialogProps) {
   const manuallyEditedRef = useRef(false)
+  const [assignedCollaborators, setAssignedCollaborators] = useState<{ CollaboratorId: number; CollaboratorSalary: number; CollaboratorSalaryCurrency: CurrencyCode }[]>([])
   const { register, handleSubmit, reset, control, setValue, formState: { errors, isSubmitting } } = useForm<ObjectivePlanFormValues>({
     resolver: zodResolver(ObjectivePlanSchema),
     defaultValues: {
@@ -81,12 +100,17 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
       ObjectivePlanMetricDescription: '',
       ObjectiveStatus: 'DRAFT',
       ObjectivePlanScope: scope,
-      Thresholds: [],
+      ThresholdsQlik: [],
+      ThresholdsCoins: [],
     },
   })
 
-  const { fields, append, remove, replace } = useFieldArray({ control, name: 'Thresholds' })
+  const { fields: qlikFields, append: appendQlik, remove: removeQlik, replace: replaceQlik } = useFieldArray({ control, name: 'ThresholdsQlik' })
+  const { fields: coinsFields, append: appendCoins, remove: removeCoins, replace: replaceCoins } = useFieldArray({ control, name: 'ThresholdsCoins' })
   const watchedCountryIds = useWatch({ control, name: 'CountryIds' })
+  const watchedPeriodId = useWatch({ control, name: 'PeriodId' })
+  const watchedThresholdsQlik = useWatch({ control, name: 'ThresholdsQlik' })
+  const watchedThresholdsCoins = useWatch({ control, name: 'ThresholdsCoins' })
 
   const regionOptions = useMemo(
     () => Array.from(new Set(
@@ -108,22 +132,60 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
       ObjectivePlanMetricDescription: source?.ObjectivePlanMetricDescription ?? '',
       ObjectiveStatus: item ? item.ObjectiveStatus : 'DRAFT',
       ObjectivePlanScope: scope,
-      Thresholds: Array.from({ length: DEFAULT_THRESHOLD_ROWS }, () => ({ ...emptyThreshold })),
+      ThresholdsQlik: Array.from({ length: DEFAULT_QLIK_ROWS }, () => ({ ...emptyQlikThreshold })),
+      ThresholdsCoins: [],
+    })
+
+    setAssignedCollaborators([])
+    if (!item) return
+    const ids = item.CollaboratorObjectivePlan?.map((c) => c.CollaboratorId) ?? []
+    collaboratorApi.listByIds(ids).then(({ data, error }) => {
+      if (error) return
+      setAssignedCollaborators((data ?? []) as typeof assignedCollaborators)
     })
 
     if (!source) return
     objectivePlanApi.get(source.ObjectivePlanId).then(({ data, error }) => {
       if (error) { toast.error(error.message); return }
-      const loaded = ((data as ObjectivePlan | null)?.ObjectiveThreshold ?? []).map((t) => ({
-        ObjectiveThresholdRevenueValue: t.ObjectiveThresholdRevenueValue,
-        ObjectiveThresholdRevenueCurrency: t.ObjectiveThresholdRevenueCurrency as Exclude<CurrencyCode, 'USD'>,
-        ObjectiveThresholdBonusValue: t.ObjectiveThresholdBonusValue,
-        ObjectiveThresholdBonusCurrency: t.ObjectiveThresholdBonusCurrency as Exclude<CurrencyCode, 'UNIDADES'>,
-        ObjectiveThresholdType: t.ObjectiveThresholdType,
-      }))
-      replace(loaded.length ? loaded : Array.from({ length: DEFAULT_THRESHOLD_ROWS }, () => ({ ...emptyThreshold })))
+      const all = (data as ObjectivePlan | null)?.ObjectiveThreshold ?? []
+      const loadedQlik = all
+        .filter((t) => (t.ObjectiveThresholdCategory ?? 'QLIK') === 'QLIK')
+        .map((t) => ({
+          ObjectiveThresholdCategory: 'QLIK' as const,
+          ObjectiveThresholdRevenueValue: t.ObjectiveThresholdRevenueValue,
+          ObjectiveThresholdRevenueCurrency: t.ObjectiveThresholdRevenueCurrency as Exclude<CurrencyCode, 'USD' | 'PERCENT'>,
+          ObjectiveThresholdBonusValue: t.ObjectiveThresholdBonusValue,
+          ObjectiveThresholdBonusCurrency: t.ObjectiveThresholdBonusCurrency as Exclude<CurrencyCode, 'UNIDADES' | 'PERCENT'>,
+          ObjectiveThresholdType: t.ObjectiveThresholdType,
+        }))
+      const loadedCoins = all
+        .filter((t) => t.ObjectiveThresholdCategory === 'COINS')
+        .map((t) => ({
+          ObjectiveThresholdCategory: 'COINS' as const,
+          ObjectiveThresholdRevenueValue: t.ObjectiveThresholdRevenueValue,
+          ObjectiveThresholdRevenueCurrency: 'PERCENT' as const,
+          ObjectiveThresholdBonusValue: t.ObjectiveThresholdBonusValue,
+          ObjectiveThresholdBonusCurrency: t.ObjectiveThresholdBonusCurrency as Exclude<CurrencyCode, 'UNIDADES' | 'PERCENT'>,
+          ObjectiveThresholdType: t.ObjectiveThresholdType,
+        }))
+      replaceQlik(loadedQlik.length ? loadedQlik : Array.from({ length: DEFAULT_QLIK_ROWS }, () => ({ ...emptyQlikThreshold })))
+      replaceCoins(loadedCoins)
     })
-  }, [open, item, duplicateFrom, reset, replace, scope, lockedCountryId])
+  }, [open, item, duplicateFrom, reset, replaceQlik, replaceCoins, scope, lockedCountryId])
+
+  const selectedPeriodDescription = periods.find((p) => p.PeriodId === watchedPeriodId)?.PeriodDescription
+  const premioWarning = useMemo(() => {
+    if (!watchedThresholdsCoins?.length || !assignedCollaborators.length) return null
+    const months = monthsForPeriod(selectedPeriodDescription)
+    if (!months) return null
+    const sumPremi = [...(watchedThresholdsQlik ?? []), ...(watchedThresholdsCoins ?? [])]
+      .reduce((sum, t) => sum + (Number(t.ObjectiveThresholdBonusValue) || 0), 0)
+    const allMismatch = assignedCollaborators.every((c) => {
+      const expected = c.CollaboratorSalary * 0.4 * months
+      return Math.abs(sumPremi - expected) > 0.01
+    })
+    return allMismatch ? 'La somma dei premi non coincide con il premio bruto previsto' : null
+  }, [watchedThresholdsQlik, watchedThresholdsCoins, assignedCollaborators, selectedPeriodDescription])
 
   useEffect(() => {
     if (!open || manuallyEditedRef.current) return
@@ -135,7 +197,12 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
   }, [watchedCountryIds, countries, open, setValue])
 
   async function onSubmit(values: ObjectivePlanFormValues) {
-    const payload = { ...values, ObjectivePlanRegionLabel: values.ObjectivePlanRegionLabel?.trim() || null }
+    const { ThresholdsQlik, ThresholdsCoins, ...rest } = values
+    const payload = {
+      ...rest,
+      ObjectivePlanRegionLabel: values.ObjectivePlanRegionLabel?.trim() || null,
+      Thresholds: [...ThresholdsQlik, ...ThresholdsCoins],
+    }
     if (item) {
       const { error } = await objectivePlanApi.update(item.ObjectivePlanId, payload)
       if (error) { toast.error(error.message); return }
@@ -234,21 +301,25 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <Label>Soglie</Label>
-              <Button type="button" variant="outline" size="sm" onClick={() => append({ ...emptyThreshold })}>
+              <Label>Soglie fatturato (Qlik)</Label>
+              <Button
+                type="button" variant="outline" size="sm"
+                disabled={qlikFields.length >= MAX_THRESHOLD_ROWS}
+                onClick={() => appendQlik({ ...emptyQlikThreshold })}
+              >
                 <Plus className="h-4 w-4" /> Aggiungi soglia
               </Button>
             </div>
-            {errors.Thresholds?.message && <p className="text-sm text-destructive">{errors.Thresholds.message}</p>}
+            {errors.ThresholdsQlik?.message && <p className="text-sm text-destructive">{errors.ThresholdsQlik.message}</p>}
             <div className="space-y-3">
-              {fields.map((field, i) => (
+              {qlikFields.map((field, i) => (
                 <div key={field.id} className="rounded-lg border border-gray-200 p-3 space-y-2">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <Label className="text-xs">Fatturato soglia</Label>
                       <div className="flex gap-1.5">
-                        <Input type="number" step="any" {...register(`Thresholds.${i}.ObjectiveThresholdRevenueValue`, { valueAsNumber: true })} />
-                        <Controller control={control} name={`Thresholds.${i}.ObjectiveThresholdRevenueCurrency`} render={({ field: f }) => (
+                        <Input type="number" step="any" {...register(`ThresholdsQlik.${i}.ObjectiveThresholdRevenueValue`, { valueAsNumber: true })} />
+                        <Controller control={control} name={`ThresholdsQlik.${i}.ObjectiveThresholdRevenueCurrency`} render={({ field: f }) => (
                           <Select onValueChange={f.onChange} value={f.value}>
                             <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
                             <SelectContent>{REVENUE_CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
@@ -259,8 +330,8 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
                     <div className="space-y-1">
                       <Label className="text-xs">Premio</Label>
                       <div className="flex gap-1.5">
-                        <Input type="number" step="any" {...register(`Thresholds.${i}.ObjectiveThresholdBonusValue`, { valueAsNumber: true })} />
-                        <Controller control={control} name={`Thresholds.${i}.ObjectiveThresholdBonusCurrency`} render={({ field: f }) => (
+                        <Input type="number" step="any" {...register(`ThresholdsQlik.${i}.ObjectiveThresholdBonusValue`, { valueAsNumber: true })} />
+                        <Controller control={control} name={`ThresholdsQlik.${i}.ObjectiveThresholdBonusCurrency`} render={({ field: f }) => (
                           <Select onValueChange={f.onChange} value={f.value}>
                             <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
                             <SelectContent>{BONUS_CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
@@ -272,7 +343,7 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
                   <div className="flex items-end gap-2">
                     <div className="flex-1 space-y-1">
                       <Label className="text-xs">Tipo</Label>
-                      <Controller control={control} name={`Thresholds.${i}.ObjectiveThresholdType`} render={({ field: f }) => (
+                      <Controller control={control} name={`ThresholdsQlik.${i}.ObjectiveThresholdType`} render={({ field: f }) => (
                         <Select onValueChange={f.onChange} value={f.value}>
                           <SelectTrigger><SelectValue /></SelectTrigger>
                           <SelectContent>
@@ -283,7 +354,7 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
                         </Select>
                       )} />
                     </div>
-                    <Button type="button" variant="ghost" size="icon" onClick={() => remove(i)} className="text-red-400 hover:text-red-600 hover:bg-red-50">
+                    <Button type="button" variant="ghost" size="icon" onClick={() => removeQlik(i)} className="text-red-400 hover:text-red-600 hover:bg-red-50">
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
@@ -291,6 +362,71 @@ export function ObjectivePlanDialog({ open, item, periods, countries, onClose, o
               ))}
             </div>
           </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label>Soglie Coins (%)</Label>
+              <Button
+                type="button" variant="outline" size="sm"
+                disabled={coinsFields.length >= MAX_THRESHOLD_ROWS}
+                onClick={() => appendCoins({ ...emptyCoinsThreshold })}
+              >
+                <Plus className="h-4 w-4" /> Aggiungi soglia
+              </Button>
+            </div>
+            {errors.ThresholdsCoins?.message && <p className="text-sm text-destructive">{errors.ThresholdsCoins.message}</p>}
+            <div className="space-y-3">
+              {coinsFields.map((field, i) => (
+                <div key={field.id} className="rounded-lg border border-gray-200 p-3 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs">Traguardo</Label>
+                      <div className="flex items-center gap-1.5">
+                        <Input type="number" step="any" min={0} max={100} {...register(`ThresholdsCoins.${i}.ObjectiveThresholdRevenueValue`, { valueAsNumber: true })} />
+                        <span className="text-sm text-gray-500 w-6">%</span>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Premio</Label>
+                      <div className="flex gap-1.5">
+                        <Input type="number" step="any" {...register(`ThresholdsCoins.${i}.ObjectiveThresholdBonusValue`, { valueAsNumber: true })} />
+                        <Controller control={control} name={`ThresholdsCoins.${i}.ObjectiveThresholdBonusCurrency`} render={({ field: f }) => (
+                          <Select onValueChange={f.onChange} value={f.value}>
+                            <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
+                            <SelectContent>{BONUS_CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                          </Select>
+                        )} />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1 space-y-1">
+                      <Label className="text-xs">Tipo</Label>
+                      <Controller control={control} name={`ThresholdsCoins.${i}.ObjectiveThresholdType`} render={({ field: f }) => (
+                        <Select onValueChange={f.onChange} value={f.value}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="si_alcanza">{THRESHOLD_TYPE_LABELS.si_alcanza}</SelectItem>
+                            <SelectItem value="adicionalmente">{THRESHOLD_TYPE_LABELS.adicionalmente}</SelectItem>
+                            <SelectItem value="adicionalmente_mayor">{THRESHOLD_TYPE_LABELS.adicionalmente_mayor}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )} />
+                    </div>
+                    <Button type="button" variant="ghost" size="icon" onClick={() => removeCoins(i)} className="text-red-400 hover:text-red-600 hover:bg-red-50">
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {premioWarning && (
+            <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              {premioWarning}
+            </p>
+          )}
 
           <div className="space-y-1.5">
             <Label>Stato</Label>

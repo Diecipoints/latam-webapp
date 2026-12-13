@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import type { ObjectiveStatus, ObjectivePlanScope, CurrencyCode, ThresholdType } from './database.types'
+import type { ObjectiveStatus, ObjectivePlanScope, CurrencyCode, ThresholdType, ObjectiveThresholdCategory } from './database.types'
 
 // ─── Region ───────────────────────────────────────────────────────────────────
 
@@ -96,6 +96,14 @@ export const collaboratorApi = {
       .eq('CollaboratorId', id)
       .single(),
 
+  listByIds: async (ids: number[]) => {
+    if (!ids.length) return { data: [], error: null }
+    return supabase
+      .from('Collaborator')
+      .select('CollaboratorId, CollaboratorSalary, CollaboratorSalaryCurrency')
+      .in('CollaboratorId', ids)
+  },
+
   create: (data: {
     CollaboratorName: string
     CollaboratorFullName?: string | null
@@ -177,6 +185,7 @@ interface ObjectiveThresholdInput {
   ObjectiveThresholdBonusValue: number
   ObjectiveThresholdBonusCurrency: CurrencyCode
   ObjectiveThresholdType: ThresholdType
+  ObjectiveThresholdCategory: ObjectiveThresholdCategory
 }
 
 export const objectivePlanApi = {
